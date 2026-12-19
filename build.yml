@@ -20,7 +20,7 @@ jobs:
       - name: Generate src/vh_hashes_gen.h from ViceHook natives.h
         shell: python
         run: |
-          import os, re, sys
+          import os, re
 
           wanted = [
               "PLAYER_PED_ID",
@@ -45,31 +45,29 @@ jobs:
               "SET_WEATHER_TYPE",
               "SET_TIME_SCALE",
               "SET_CLOCK_TIME",
+              "CLEAR_PLAYER_WANTED_LEVEL",
+              "SET_PLAYER_WANTED_LEVEL",
+              "SET_PLAYER_WANTED_LEVEL_NOW",
+              "SET_MAX_WANTED_LEVEL",
           ]
 
           natives_path = os.path.join("_kerosene", "sdk", "vicehook", "inc", "natives.h")
           found = {}
           if os.path.isfile(natives_path):
               text = open(natives_path, "r", encoding="utf-8", errors="ignore").read()
-              # Match common ViceHook natives.h patterns:
-              #   invoke<T>(0xHASHULL, ...) inside inline func NAME(...)
-              #   or constexpr uint64_t NAME = 0xHASH;
               for name in wanted:
-                  # Pattern 1: function definition followed by invoke<...>(0x...)
                   m = re.search(
                       rf"\b{name}\s*\([^)]*\)[^{{]*\{{[^{{}}]*?\binvoke\s*<[^>]+>\s*\(\s*(0x[0-9A-Fa-f]+)",
                       text,
                       re.S,
                   )
                   if not m:
-                      # Pattern 2: invoke(0x...) without template
                       m = re.search(
                           rf"\b{name}\s*\([^)]*\)[^{{]*\{{[^{{}}]*?\b(?:nativeInit|invoke)\s*\(\s*(0x[0-9A-Fa-f]+)",
                           text,
                           re.S,
                       )
                   if not m:
-                      # Pattern 3: constexpr/const/define
                       m = re.search(rf"\b{name}\s*=\s*(0x[0-9A-Fa-f]+)", text)
                   if m:
                       found[name] = m.group(1)
