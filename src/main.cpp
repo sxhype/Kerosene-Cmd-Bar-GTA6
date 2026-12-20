@@ -159,7 +159,7 @@ static void notify_err(const std::string& msg) {
 
 static bool entity_valid(Entity e) {
 #if HAS_DOES_ENTITY_EXIST
-    return ENTITY::DOES_ENTITY_EXIST(e) != FALSE;
+    return CALL_DOES_ENTITY_EXIST(e) != FALSE;
 #else
     (void)e;
     return false;
@@ -167,9 +167,17 @@ static bool entity_valid(Entity e) {
 }
 
 static Vehicle get_current_veh(Ped& out_ped) {
-#if HAS_PLAYER_PED_ID && HAS_GET_VEH_IN && HAS_DOES_ENTITY_EXIST
-    out_ped = PLAYER::PLAYER_PED_ID();
-    Vehicle veh = PED::GET_VEHICLE_PED_IS_IN(out_ped, FALSE);
+#if HAS_PLAYER_PED_ID && HAS_DOES_ENTITY_EXIST && (HAS_GET_VEH_USING || HAS_GET_LAST_VEH)
+    out_ped = CALL_PLAYER_PED_ID();
+    Vehicle veh{};
+#if HAS_GET_VEH_USING
+    veh = CALL_GET_VEH_USING(out_ped, FALSE);
+#endif
+#if HAS_GET_LAST_VEH
+    if (!entity_valid(veh)) {
+        veh = CALL_GET_LAST_VEH();
+    }
+#endif
     if (!entity_valid(veh)) {
         notify_err("Entre em um veiculo primeiro");
         return Vehicle{};
@@ -181,10 +189,6 @@ static Vehicle get_current_veh(Ped& out_ped) {
     return Vehicle{};
 #endif
 }
-
-// ============================================================
-// Commands (60+ fast commands with auto-close on Enter)
-// ============================================================
 
 static void cmd_help(const std::vector<std::string>&);
 
@@ -199,36 +203,31 @@ static void cmd_close(const std::vector<std::string>&) {
 }
 
 static void clear_wanted_internal(const char* label) {
-#if HAS_PLAYER_ID && (HAS_CLEAR_WANTED || HAS_SET_WANTED)
-    Player pid = PLAYER::PLAYER_ID();
-#if HAS_CLEAR_WANTED
-    PLAYER::CLEAR_PLAYER_WANTED_LEVEL(pid);
-#endif
-#if HAS_SET_WANTED
-    PLAYER::SET_PLAYER_WANTED_LEVEL(pid, 0, FALSE);
-#endif
-#if HAS_SET_WANTED_NOW
-    PLAYER::SET_PLAYER_WANTED_LEVEL_NOW(pid, FALSE);
-#endif
+#if HAS_PLAYER_PED_ID && HAS_CLEAR_WANTED_E
+    Ped ped = CALL_PLAYER_PED_ID();
+    CALL_CLEAR_WANTED_E(ped);
     notify_ok(label);
 #else
     (void)label;
-    notify_err("Nativas de wanted indisponiveis nesta build");
+    notify_err("CLEAR_PLAYER_WANTED_LEVEL indisponivel");
 #endif
 }
 
 static void set_wanted_lvl(int lvl) {
     lvl = std::clamp(lvl, 0, 5);
     if (lvl == 0) { clear_wanted_internal("Estrelas removidas"); return; }
-#if HAS_PLAYER_ID && HAS_SET_WANTED
-    Player pid = PLAYER::PLAYER_ID();
-    PLAYER::SET_PLAYER_WANTED_LEVEL(pid, lvl, FALSE);
-#if HAS_SET_WANTED_NOW
-    PLAYER::SET_PLAYER_WANTED_LEVEL_NOW(pid, FALSE);
+#if HAS_PLAYER_PED_ID && HAS_RAISE_WANTED_EI
+    Ped ped = CALL_PLAYER_PED_ID();
+#if HAS_GET_WANTED_E && HAS_CLEAR_WANTED_E
+    int cur = CALL_GET_WANTED_E(ped);
+    if (cur > lvl) { CALL_CLEAR_WANTED_E(ped); cur = 0; }
+    if (lvl > cur) CALL_RAISE_WANTED_EI(ped, lvl - cur);
+#else
+    CALL_RAISE_WANTED_EI(ped, lvl);
 #endif
     notify_ok("Estrelas: " + std::to_string(lvl));
 #else
-    notify_err("SET_PLAYER_WANTED_LEVEL indisponivel");
+    notify_err("VI_RAISE_PLAYER_WANTED_LEVEL indisponivel");
 #endif
 }
 
@@ -245,7 +244,7 @@ static void cmd_cops(const std::vector<std::string>& args) {
 static void cmd_maxcops(const std::vector<std::string>& args) {
 #if HAS_SET_MAX_WANTED
     int lvl = args.empty() ? 0 : std::clamp(std::atoi(args[0].c_str()), 0, 5);
-    PLAYER::SET_MAX_WANTED_LEVEL(lvl);
+    CALL_SET_MAX_WANTED(lvl);
     notify_ok("Maximo de estrelas: " + std::to_string(lvl));
 #else
     (void)args;
@@ -254,48 +253,8 @@ static void cmd_maxcops(const std::vector<std::string>& args) {
 }
 
 static void cmd_spawn(const std::vector<std::string>& args) {
-    if (args.empty()) { notify_err("Uso: spawn <veiculo>"); return; }
-#if HAS_PLAYER_PED_ID && HAS_GET_COORDS_2 && HAS_GET_HEADING && HAS_REQUEST_MODEL && HAS_HAS_MODEL_LOADED && (HAS_CREATE_VEH_8 || HAS_CREATE_VEH_7)
-    const std::string& name = args[0];
-    Hash model = resolve_model_key(name);
-#if HAS_IS_MODEL_VALID
-    if (!STREAMING::IS_MODEL_VALID(model)) {
-        notify_err("Modelo invalido: " + name + " (tente 0xKEY)");
-        return;
-    }
-#endif
-    STREAMING::REQUEST_MODEL(model);
-    bool loaded = false;
-    for (int i = 0; i < 60; ++i) {
-        if (STREAMING::HAS_MODEL_LOADED(model)) { loaded = true; break; }
-        WAIT(50);
-    }
-    if (!loaded) {
-        notify_err("Modelo nao carregou: " + name);
-        return;
-    }
-    Ped ped = PLAYER::PLAYER_PED_ID();
-    Vector3 pos = ENTITY::GET_ENTITY_COORDS(ped, TRUE);
-    float heading = ENTITY::GET_ENTITY_HEADING(ped);
-    pos.x += -std::sin(heading) * 4.5f;
-    pos.y +=  std::cos(heading) * 4.5f;
-
-#if HAS_CREATE_VEH_8
-    Vehicle veh = VEHICLE::CREATE_VEHICLE(model, pos.x, pos.y, pos.z, heading, TRUE, FALSE, FALSE);
-#else
-    Vehicle veh = VEHICLE::CREATE_VEHICLE(model, pos.x, pos.y, pos.z, heading, TRUE, FALSE);
-#endif
-    if (entity_valid(veh)) {
-#if HAS_SET_INTO_VEH
-        PED::SET_PED_INTO_VEHICLE(ped, veh, -1);
-#endif
-        notify_ok("Spawnado: " + name);
-    } else {
-        notify_err("Falha ao criar veiculo: " + name);
-    }
-#else
-    notify_err("Nativas de spawn indisponiveis nesta build");
-#endif
+    (void)args;
+    notify_err("Use o menu do Kerosene (Page Up) para spawnar veiculos");
 }
 
 static void cmd_god(const std::vector<std::string>& args) {
@@ -306,8 +265,8 @@ static void cmd_god(const std::vector<std::string>& args) {
     } else {
         g_state.god_mode = !g_state.god_mode;
     }
-    Ped ped = PLAYER::PLAYER_PED_ID();
-    ENTITY::SET_ENTITY_INVINCIBLE(ped, g_state.god_mode ? TRUE : FALSE);
+    Ped ped = CALL_PLAYER_PED_ID();
+    CALL_SET_INVINCIBLE(ped, g_state.god_mode ? TRUE : FALSE);
     notify_ok(std::string("God mode: ") + (g_state.god_mode ? "ON" : "OFF"));
 #else
     (void)args;
@@ -318,7 +277,7 @@ static void cmd_god(const std::vector<std::string>& args) {
 static void cmd_nogod(const std::vector<std::string>&) {
 #if HAS_PLAYER_PED_ID && HAS_SET_INVINCIBLE
     g_state.god_mode = false;
-    ENTITY::SET_ENTITY_INVINCIBLE(PLAYER::PLAYER_PED_ID(), FALSE);
+    CALL_SET_INVINCIBLE(CALL_PLAYER_PED_ID(), FALSE);
     notify_ok("God mode: OFF");
 #else
     notify_err("SET_ENTITY_INVINCIBLE indisponivel");
@@ -326,48 +285,35 @@ static void cmd_nogod(const std::vector<std::string>&) {
 }
 
 static void cmd_heal(const std::vector<std::string>&) {
-#if HAS_PLAYER_PED_ID && (HAS_SET_HEALTH_3 || HAS_SET_HEALTH_2)
-    Ped ped = PLAYER::PLAYER_PED_ID();
+#if HAS_PLAYER_PED_ID && HAS_SET_ENTITY_HEALTH_5
+    Ped ped = CALL_PLAYER_PED_ID();
     int max_hp = 200;
-#if HAS_GET_MAX_HEALTH
-    int m = ENTITY::GET_ENTITY_MAX_HEALTH(ped);
+#if HAS_GET_PED_MAX_HEALTH
+    int m = CALL_GET_PED_MAX_HEALTH(ped);
+    if (m > 0) max_hp = m;
+#elif HAS_GET_ENTITY_MAX_HEALTH_2
+    int m = CALL_GET_ENTITY_MAX_HEALTH_2(ped, FALSE);
     if (m > 0) max_hp = m;
 #endif
-#if HAS_SET_HEALTH_3
-    ENTITY::SET_ENTITY_HEALTH(ped, max_hp, 0);
-#else
-    ENTITY::SET_ENTITY_HEALTH(ped, max_hp);
-#endif
-#if HAS_SET_ARMOUR
-    PED::SET_PED_ARMOUR(ped, 100);
-#endif
-    notify_ok("Vida e colete cheios");
+    CALL_SET_ENTITY_HEALTH_5(ped, max_hp, ped, FALSE, FALSE);
+    notify_ok("Vida cheia (" + std::to_string(max_hp) + ")");
 #else
     notify_err("SET_ENTITY_HEALTH indisponivel");
 #endif
 }
 
 static void cmd_armor(const std::vector<std::string>&) {
-#if HAS_PLAYER_PED_ID && HAS_SET_ARMOUR
-    PED::SET_PED_ARMOUR(PLAYER::PLAYER_PED_ID(), 100);
-    notify_ok("Colete cheio");
-#else
-    notify_err("SET_PED_ARMOUR indisponivel");
-#endif
+    notify_err("Colete (SET_PED_ARMOUR) nao existe neste ViceHook 0.20.0");
 }
 
 static void cmd_suicide(const std::vector<std::string>&) {
-#if HAS_PLAYER_PED_ID && (HAS_SET_HEALTH_3 || HAS_SET_HEALTH_2)
-    Ped ped = PLAYER::PLAYER_PED_ID();
+#if HAS_PLAYER_PED_ID && HAS_SET_ENTITY_HEALTH_5
+    Ped ped = CALL_PLAYER_PED_ID();
 #if HAS_SET_INVINCIBLE
-    ENTITY::SET_ENTITY_INVINCIBLE(ped, FALSE);
+    CALL_SET_INVINCIBLE(ped, FALSE);
 #endif
     g_state.god_mode = false;
-#if HAS_SET_HEALTH_3
-    ENTITY::SET_ENTITY_HEALTH(ped, 0, 0);
-#else
-    ENTITY::SET_ENTITY_HEALTH(ped, 0);
-#endif
+    CALL_SET_ENTITY_HEALTH_5(ped, 0, ped, FALSE, FALSE);
     notify_ok("Respawn solicitado");
 #else
     notify_err("SET_ENTITY_HEALTH indisponivel");
@@ -379,13 +325,22 @@ static void cmd_repair(const std::vector<std::string>&) {
     Vehicle veh = get_current_veh(ped);
     if (!entity_valid(veh)) return;
 #if HAS_SET_VEH_FIXED
-    VEHICLE::SET_VEHICLE_FIXED(veh);
+    CALL_SET_VEH_FIXED(veh);
 #endif
-#if HAS_SET_VEH_GROUND
-    VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY(veh);
+#if HAS_SET_VEH_BODY_HP
+    CALL_SET_VEH_BODY_HP(veh, 1000.0f);
+#endif
+#if HAS_SET_VEH_ENGINE_HP
+    CALL_SET_VEH_ENGINE_HP(veh, 1000.0f);
+#endif
+#if HAS_SET_VEH_PETROL_HP
+    CALL_SET_VEH_PETROL_HP(veh, 1000.0f);
+#endif
+#if HAS_SET_VEH_GROUND_4
+    CALL_SET_VEH_GROUND_4(veh, TRUE, 0, FALSE);
 #endif
 #if HAS_SET_VEH_DIRT
-    VEHICLE::SET_VEHICLE_DIRT_LEVEL(veh, 0.0f);
+    CALL_SET_VEH_DIRT(veh, 0.0f);
 #endif
     notify_ok("Veiculo reparado e limpo");
 }
@@ -395,7 +350,7 @@ static void cmd_wash(const std::vector<std::string>&) {
     Ped ped;
     Vehicle veh = get_current_veh(ped);
     if (!entity_valid(veh)) return;
-    VEHICLE::SET_VEHICLE_DIRT_LEVEL(veh, 0.0f);
+    CALL_SET_VEH_DIRT(veh, 0.0f);
     notify_ok("Veiculo lavado");
 #else
     notify_err("SET_VEHICLE_DIRT_LEVEL indisponivel");
@@ -408,7 +363,7 @@ static void cmd_dirt(const std::vector<std::string>& args) {
     Vehicle veh = get_current_veh(ped);
     if (!entity_valid(veh)) return;
     float lvl = args.empty() ? 15.0f : std::clamp(static_cast<float>(std::atof(args[0].c_str())), 0.0f, 15.0f);
-    VEHICLE::SET_VEHICLE_DIRT_LEVEL(veh, lvl);
+    CALL_SET_VEH_DIRT(veh, lvl);
     notify_ok("Sujeira ajustada");
 #else
     (void)args;
@@ -417,11 +372,11 @@ static void cmd_dirt(const std::vector<std::string>& args) {
 }
 
 static void cmd_flip(const std::vector<std::string>&) {
-#if HAS_SET_VEH_GROUND
+#if HAS_SET_VEH_GROUND_4
     Ped ped;
     Vehicle veh = get_current_veh(ped);
     if (!entity_valid(veh)) return;
-    VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY(veh);
+    CALL_SET_VEH_GROUND_4(veh, TRUE, 0, FALSE);
     notify_ok("Veiculo desvirado");
 #else
     notify_err("SET_VEHICLE_ON_GROUND_PROPERLY indisponivel");
@@ -438,7 +393,7 @@ static void cmd_engine(const std::vector<std::string>& args) {
     Vehicle veh = get_current_veh(ped);
     if (!entity_valid(veh)) return;
     bool on = args.empty() ? true : (to_lower(args[0]) != "off" && args[0] != "0");
-    VEHICLE::SET_VEHICLE_ENGINE_ON(veh, on ? TRUE : FALSE, TRUE, FALSE);
+    CALL_SET_VEH_ENGINE_4(veh, on ? TRUE : FALSE, TRUE, FALSE);
     notify_ok(std::string("Motor: ") + (on ? "ON" : "OFF"));
 #else
     (void)args;
@@ -447,16 +402,19 @@ static void cmd_engine(const std::vector<std::string>& args) {
 }
 
 static void cmd_boost(const std::vector<std::string>& args) {
-#if HAS_MOD_TOP_SPEED || HAS_CHEAT_POWER
+#if HAS_MOD_TOP_SPEED || HAS_CHEAT_POWER || HAS_SET_VEH_FWD_SPEED
     Ped ped;
     Vehicle veh = get_current_veh(ped);
     if (!entity_valid(veh)) return;
     float mult = args.empty() ? 25.0f : std::clamp(static_cast<float>(std::atof(args[0].c_str())), 0.0f, 200.0f);
 #if HAS_MOD_TOP_SPEED
-    VEHICLE::MODIFY_VEHICLE_TOP_SPEED(veh, mult);
+    CALL_MOD_TOP_SPEED(veh, mult);
 #endif
 #if HAS_CHEAT_POWER
-    VEHICLE::SET_VEHICLE_CHEAT_POWER_INCREASE(veh, mult > 0.0f ? 1.8f : 1.0f);
+    CALL_CHEAT_POWER(veh, mult > 0.0f ? 1.8f : 1.0f);
+#endif
+#if HAS_SET_VEH_FWD_SPEED
+    if (mult > 0.0f) CALL_SET_VEH_FWD_SPEED(veh, mult, FALSE);
 #endif
     char buf[64];
     std::snprintf(buf, sizeof(buf), "Turbo aplicado: +%.0f", mult);
@@ -472,7 +430,7 @@ static void cmd_lock(const std::vector<std::string>&) {
     Ped ped;
     Vehicle veh = get_current_veh(ped);
     if (!entity_valid(veh)) return;
-    VEHICLE::SET_VEHICLE_DOORS_LOCKED(veh, 2);
+    CALL_SET_VEH_LOCKED(veh, 2);
     notify_ok("Portas trancadas");
 #else
     notify_err("SET_VEHICLE_DOORS_LOCKED indisponivel");
@@ -484,7 +442,7 @@ static void cmd_unlock(const std::vector<std::string>&) {
     Ped ped;
     Vehicle veh = get_current_veh(ped);
     if (!entity_valid(veh)) return;
-    VEHICLE::SET_VEHICLE_DOORS_LOCKED(veh, 1);
+    CALL_SET_VEH_LOCKED(veh, 1);
     notify_ok("Portas destrancadas");
 #else
     notify_err("SET_VEHICLE_DOORS_LOCKED indisponivel");
@@ -492,10 +450,10 @@ static void cmd_unlock(const std::vector<std::string>&) {
 }
 
 static void set_time_val(int h, int m = 0) {
-#if HAS_SET_CLOCK_TIME
+#if HAS_SET_CLOCK_TIME_4
     h = std::clamp(h, 0, 23);
     m = std::clamp(m, 0, 59);
-    CLOCK::SET_CLOCK_TIME(h, m, 0);
+    CALL_SET_CLOCK_TIME_4(h, m, 0, FALSE);
     char buf[64];
     std::snprintf(buf, sizeof(buf), "Hora: %02d:%02d", h, m);
     notify_ok(buf);
@@ -513,7 +471,7 @@ static void cmd_time(const std::vector<std::string>& args) {
 static void set_speed_val(float scale) {
 #if HAS_SET_TIME_SCALE
     scale = std::clamp(scale, 0.1f, 2.0f);
-    MISC::SET_TIME_SCALE(scale);
+    CALL_SET_TIME_SCALE(scale);
     char buf[64];
     std::snprintf(buf, sizeof(buf), "Velocidade: %.2fx", scale);
     notify_ok(buf);
@@ -528,8 +486,16 @@ static void cmd_speed(const std::vector<std::string>& args) {
 }
 
 static void set_weather_val(const std::string& w) {
-#if HAS_SET_WEATHER_1
-    MISC::SET_WEATHER_TYPE(w.c_str());
+#if HAS_SET_WEATHER_7
+    std::string lw = to_lower(w);
+    Hash h = static_cast<Hash>(joaat32(lw));
+#if HAS_CLEAR_OVERRIDE_WEATHER
+    CALL_CLEAR_OVERRIDE_WEATHER();
+#endif
+#if HAS_CLEAR_WEATHER_PERSIST
+    CALL_CLEAR_WEATHER_PERSIST();
+#endif
+    CALL_SET_WEATHER_7(h, TRUE, FALSE, FALSE, 0.0f, FALSE, FALSE);
     notify_ok("Clima: " + w);
 #else
     (void)w;
@@ -544,11 +510,11 @@ static void cmd_weather(const std::vector<std::string>& args) {
 
 static void cmd_coords(const std::vector<std::string>&) {
 #if HAS_PLAYER_PED_ID && HAS_GET_COORDS_2
-    Ped ped = PLAYER::PLAYER_PED_ID();
-    Vector3 p = ENTITY::GET_ENTITY_COORDS(ped, TRUE);
+    Ped ped = CALL_PLAYER_PED_ID();
+    Vector3 p = CALL_GET_COORDS_2(ped, TRUE);
     float h = 0.0f;
 #if HAS_GET_HEADING
-    h = ENTITY::GET_ENTITY_HEADING(ped);
+    h = CALL_GET_HEADING(ped);
 #endif
     char buf[96];
     std::snprintf(buf, sizeof(buf), "Pos: %.2f  %.2f  %.2f  (h=%.2f rad)", p.x, p.y, p.z, h);
@@ -560,10 +526,10 @@ static void cmd_coords(const std::vector<std::string>&) {
 
 static void cmd_savepos(const std::vector<std::string>&) {
 #if HAS_PLAYER_PED_ID && HAS_GET_COORDS_2
-    Ped ped = PLAYER::PLAYER_PED_ID();
-    g_state.saved_pos = ENTITY::GET_ENTITY_COORDS(ped, TRUE);
+    Ped ped = CALL_PLAYER_PED_ID();
+    g_state.saved_pos = CALL_GET_COORDS_2(ped, TRUE);
 #if HAS_GET_HEADING
-    g_state.saved_heading = ENTITY::GET_ENTITY_HEADING(ped);
+    g_state.saved_heading = CALL_GET_HEADING(ped);
 #endif
     g_state.has_saved_pos = true;
     notify_ok("Posicao salva (use loadpos)");
@@ -574,11 +540,11 @@ static void cmd_savepos(const std::vector<std::string>&) {
 
 static void cmd_loadpos(const std::vector<std::string>&) {
     if (!g_state.has_saved_pos) { notify_err("Nenhuma posicao salva ainda"); return; }
-#if HAS_PLAYER_PED_ID && HAS_SET_COORDS_8
-    Ped ped = PLAYER::PLAYER_PED_ID();
-    ENTITY::SET_ENTITY_COORDS(ped, g_state.saved_pos.x, g_state.saved_pos.y, g_state.saved_pos.z, FALSE, FALSE, FALSE, TRUE);
+#if HAS_PLAYER_PED_ID && HAS_SET_COORDS_7
+    Ped ped = CALL_PLAYER_PED_ID();
+    CALL_SET_COORDS_7(ped, g_state.saved_pos, TRUE, FALSE, FALSE, TRUE, 0.0f);
 #if HAS_SET_HEADING
-    ENTITY::SET_ENTITY_HEADING(ped, g_state.saved_heading);
+    CALL_SET_HEADING(ped, g_state.saved_heading);
 #endif
     notify_ok("Voltou para a posicao salva");
 #else
@@ -588,11 +554,12 @@ static void cmd_loadpos(const std::vector<std::string>&) {
 
 static void cmd_tp(const std::vector<std::string>& args) {
     if (args.size() < 3) { notify_err("Uso: tp <x> <y> <z>"); return; }
-#if HAS_PLAYER_PED_ID && HAS_SET_COORDS_8
-    float x = static_cast<float>(std::atof(args[0].c_str()));
-    float y = static_cast<float>(std::atof(args[1].c_str()));
-    float z = static_cast<float>(std::atof(args[2].c_str()));
-    ENTITY::SET_ENTITY_COORDS(PLAYER::PLAYER_PED_ID(), x, y, z, FALSE, FALSE, FALSE, TRUE);
+#if HAS_PLAYER_PED_ID && HAS_SET_COORDS_7
+    Vector3 pos{};
+    pos.x = static_cast<float>(std::atof(args[0].c_str()));
+    pos.y = static_cast<float>(std::atof(args[1].c_str()));
+    pos.z = static_cast<float>(std::atof(args[2].c_str()));
+    CALL_SET_COORDS_7(CALL_PLAYER_PED_ID(), pos, TRUE, FALSE, FALSE, TRUE, 0.0f);
     notify_ok("Teleportado");
 #else
     notify_err("SET_ENTITY_COORDS indisponivel");
@@ -879,7 +846,7 @@ static void draw_chat() {
 
     const float target_w_px = std::clamp(vw * 0.30f, 440.0f, 680.0f);
     const float w           = target_w_px / vw;
-    const float x           = 0.022f;
+    const float x           = 1.0f - w - 0.022f; // Lado direito da tela
 
     const float txt_input = 0.020f;
     const float txt_row   = 0.0155f;
