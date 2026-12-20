@@ -1,0 +1,20 @@
+LIBRARY ViceHook
+EXPORTS
+    scriptRegister
+    scriptUnregister
+    scriptWait
+    nativeInit
+    nativePush64
+    nativeCall
+    nativeExists
+    keyboardHandlerRegister
+    keyboardHandlerUnregister
+    blockGameInput
+    drawRect
+    drawText
+    createTexture
+    drawImage
+    showNotification
+    getGameVersion
+    getHookVersion
+    logLine
