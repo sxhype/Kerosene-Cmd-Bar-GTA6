@@ -1,0 +1,134 @@
+name: Build KeroseneCommandBar.asi (Final)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clone ACDevkit/Kerosene
+        run: |
+          git clone --depth 1 https://github.com/ACDevkit/Kerosene.git _kerosene
+
+      - name: Generate src/vh_compat.h from real natives.h
+        shell: python
+        run: |
+          import os, re
+
+          natives_path = os.path.join("_kerosene", "sdk", "vicehook", "inc", "natives.h")
+          text = open(natives_path, "r", encoding="utf-8", errors="ignore").read() if os.path.isfile(natives_path) else ""
+
+          funcs = {}
+          cur_ns = None
+          for line in text.splitlines():
+              m_ns = re.match(r"^\s*namespace\s+([A-Z0-9_]+)\s*\{?", line)
+              if m_ns:
+                  cur_ns = m_ns.group(1)
+                  continue
+              m_fn = re.search(r"\b(?:static\s+)?inline\s+[\w:<>\s\*&]+\s+([A-Z0-9_]+)\s*\(([^)]*)\)", line)
+              if cur_ns and m_fn:
+                  name = m_fn.group(1)
+                  params_raw = m_fn.group(2).strip()
+                  nargs = 0 if not params_raw else len([p for p in params_raw.split(",") if p.strip()])
+                  funcs[f"{cur_ns}::{name}"] = nargs
+
+          print(f"Parsed {len(funcs)} natives from {natives_path}")
+
+          def has(sig, exact_args=None):
+              if sig not in funcs:
+                  return False
+              if exact_args is not None and funcs[sig] != exact_args:
+                  return False
+              return True
+
+          lines = [
+              "#pragma once",
+              "#include <cstdint>",
+              "#include <main.h>",
+              "#include <natives.h>",
+              "",
+              "namespace vhc {",
+          ]
+
+          def emit(macro, cond):
+              lines.append(f"#define {macro} {1 if cond else 0}")
+
+          emit("HAS_PLAYER_ID",          has("PLAYER::PLAYER_ID", 0))
+          emit("HAS_PLAYER_PED_ID",      has("PLAYER::PLAYER_PED_ID", 0))
+          emit("HAS_CLEAR_WANTED",       has("PLAYER::CLEAR_PLAYER_WANTED_LEVEL", 1))
+          emit("HAS_SET_WANTED",         has("PLAYER::SET_PLAYER_WANTED_LEVEL", 3))
+          emit("HAS_SET_WANTED_NOW",     has("PLAYER::SET_PLAYER_WANTED_LEVEL_NOW", 2))
+          emit("HAS_SET_MAX_WANTED",     has("PLAYER::SET_MAX_WANTED_LEVEL", 1))
+          emit("HAS_GET_COORDS_2",       has("ENTITY::GET_ENTITY_COORDS", 2))
+          emit("HAS_GET_HEADING",        has("ENTITY::GET_ENTITY_HEADING", 1))
+          emit("HAS_SET_HEADING",        has("ENTITY::SET_ENTITY_HEADING", 2))
+          emit("HAS_SET_COORDS_8",       has("ENTITY::SET_ENTITY_COORDS", 8))
+          emit("HAS_DOES_ENTITY_EXIST",  has("ENTITY::DOES_ENTITY_EXIST", 1))
+          emit("HAS_SET_INVINCIBLE",     has("ENTITY::SET_ENTITY_INVINCIBLE", 2))
+          emit("HAS_SET_HEALTH_3",       has("ENTITY::SET_ENTITY_HEALTH", 3))
+          emit("HAS_SET_HEALTH_2",       has("ENTITY::SET_ENTITY_HEALTH", 2))
+          emit("HAS_GET_MAX_HEALTH",     has("ENTITY::GET_ENTITY_MAX_HEALTH", 1))
+          emit("HAS_SET_MISSION_ENTITY", has("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", 3))
+          emit("HAS_SET_ARMOUR",         has("PED::SET_PED_ARMOUR", 2))
+          emit("HAS_GET_VEH_IN",         has("PED::GET_VEHICLE_PED_IS_IN", 2))
+          emit("HAS_SET_INTO_VEH",       has("PED::SET_PED_INTO_VEHICLE", 3))
+          emit("HAS_IS_MODEL_VALID",     has("STREAMING::IS_MODEL_VALID", 1))
+          emit("HAS_REQUEST_MODEL",      has("STREAMING::REQUEST_MODEL", 1))
+          emit("HAS_HAS_MODEL_LOADED",   has("STREAMING::HAS_MODEL_LOADED", 1))
+          emit("HAS_CREATE_VEH_8",       has("VEHICLE::CREATE_VEHICLE", 8))
+          emit("HAS_CREATE_VEH_7",       has("VEHICLE::CREATE_VEHICLE", 7))
+          emit("HAS_DELETE_VEH",         has("VEHICLE::DELETE_VEHICLE", 1))
+          emit("HAS_SET_VEH_FIXED",      has("VEHICLE::SET_VEHICLE_FIXED", 1))
+          emit("HAS_SET_VEH_GROUND",     has("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", 1))
+          emit("HAS_SET_VEH_DIRT",       has("VEHICLE::SET_VEHICLE_DIRT_LEVEL", 2))
+          emit("HAS_SET_VEH_ENGINE_4",   has("VEHICLE::SET_VEHICLE_ENGINE_ON", 4))
+          emit("HAS_SET_VEH_LOCKED",     has("VEHICLE::SET_VEHICLE_DOORS_LOCKED", 2))
+          emit("HAS_MOD_TOP_SPEED",      has("VEHICLE::MODIFY_VEHICLE_TOP_SPEED", 2))
+          emit("HAS_CHEAT_POWER",        has("VEHICLE::SET_VEHICLE_CHEAT_POWER_INCREASE", 2))
+          emit("HAS_SET_WEATHER_1",      has("MISC::SET_WEATHER_TYPE", 1))
+          emit("HAS_SET_TIME_SCALE",     has("MISC::SET_TIME_SCALE", 1))
+          emit("HAS_SET_CLOCK_TIME",     has("CLOCK::SET_CLOCK_TIME", 3))
+
+          lines.append("} // namespace vhc\n")
+          os.makedirs("src", exist_ok=True)
+          with open(os.path.join("src", "vh_compat.h"), "w", encoding="utf-8") as f:
+              f.write("\n".join(lines))
+
+          print("\n".join(lines))
+
+      - name: Setup MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build ViceHook.lib and compile KeroseneCommandBar.asi
+        shell: cmd
+        run: |
+          if not exist build mkdir build
+          if exist _kerosene\sdk\vicehook\lib\ViceHook.lib (
+            copy /Y _kerosene\sdk\vicehook\lib\ViceHook.lib build\ViceHook.lib
+          ) else if exist _kerosene\sdk\vicehook\ViceHook.def (
+            lib /nologo /def:_kerosene\sdk\vicehook\ViceHook.def /out:build\ViceHook.lib /machine:x64
+          ) else if exist _kerosene\sdk\vicehook\lib\ViceHook.def (
+            lib /nologo /def:_kerosene\sdk\vicehook\lib\ViceHook.def /out:build\ViceHook.lib /machine:x64
+          ) else (
+            lib /nologo /def:src\ViceHook.def /out:build\ViceHook.lib /machine:x64
+          )
+          cl /nologo /LD /O2 /std:c++17 /EHsc /MT /utf-8 ^
+             /I_kerosene\sdk\vicehook\inc ^
+             /Isrc ^
+             src\main.cpp ^
+             /Fe:build\KeroseneCommandBar.asi ^
+             /link build\ViceHook.lib user32.lib
+
+      - name: Upload KeroseneCommandBar.asi
+        uses: actions/upload-artifact@v4
+        with:
+          name: KeroseneCommandBar-asi
+          path: build/KeroseneCommandBar.asi
+          if-no-files-found: error
