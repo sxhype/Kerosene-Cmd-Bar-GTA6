@@ -436,7 +436,7 @@ static void cmd_delveh(const std::vector<std::string>&) {
 #if HAS_SET_MISSION_ENTITY
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(veh, TRUE, TRUE);
 #endif
-    VEHICLE::DELETE_VEHICLE(&veh);
+    VEHICLE::DELETE_VEHICLE(veh);
     notify_ok("Veiculo deletado");
 #else
     notify_err("DELETE_VEHICLE indisponivel");
