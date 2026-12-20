@@ -429,18 +429,7 @@ static void cmd_flip(const std::vector<std::string>&) {
 }
 
 static void cmd_delveh(const std::vector<std::string>&) {
-#if HAS_DELETE_VEH
-    Ped ped;
-    Vehicle veh = get_current_veh(ped);
-    if (!entity_valid(veh)) return;
-#if HAS_SET_MISSION_ENTITY
-    ENTITY::SET_ENTITY_AS_MISSION_ENTITY(veh, TRUE, TRUE);
-#endif
-    VEHICLE::DELETE_VEHICLE(veh);
-    notify_ok("Veiculo deletado");
-#else
-    notify_err("DELETE_VEHICLE indisponivel");
-#endif
+    notify_err("dv indisponivel nesta versao do natives.h");
 }
 
 static void cmd_engine(const std::vector<std::string>& args) {
