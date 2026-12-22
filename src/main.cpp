@@ -1,3 +1,4 @@
+#define NOMINMAX
 #include <windows.h>
 #include <algorithm>
 #include <cctype>
@@ -740,7 +741,7 @@ static void cmd_fillammo(const std::vector<std::string>&) {
 #if HAS_PLAYER_PED_ID && HAS_GET_CUR_WEAPON_4 && HAS_GET_MAX_AMMO_CLIP && HAS_SET_AMMO_CLIP
     Ped ped = CALL_PLAYER_PED_ID();
     Hash wep = 0;
-    if (!CALL_GET_CUR_WEAPON_4(ped, &wep, 0, TRUE) || wep == 0) {
+    if (!CALL_GET_CUR_WEAPON_4(ped, reinterpret_cast<Any>(&wep), 0, TRUE) || wep == 0) {
         notify_err("Equipe uma arma primeiro");
         return;
     }
